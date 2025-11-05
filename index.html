@@ -1,0 +1,413 @@
+import React, { useMemo, useState, useEffect } from "react";
+
+// --- Profils disponibles
+const PROFILES = [
+  { id: "juriste", label: "Juriste en entreprise" },
+  { id: "expert_comptable", label: "Expert-comptable" },
+  { id: "rh", label: "Ressources humaines" },
+];
+
+// --- Tons disponibles
+const TONES = [
+  { id: "neutral", label: "Neutre" },
+  { id: "formal", label: "Formel" },
+  { id: "concise", label: "Concise" },
+  { id: "pedagogic", label: "Pédagogique" },
+  { id: "assertive", label: "Assertif" },
+];
+
+// --- Formats de sortie
+const OUTPUTS = [
+  "Tableau (Markdown)",
+  "Mémo structuré",
+  "Plan détaillé",
+  "Email prêt à envoyer",
+  "Liste à puces",
+  "Texte à copier/coller",
+];
+
+// --- Types d'analyse par défaut
+const ANALYSES = [
+  {
+    id: "procedure_timeline",
+    label: "Procédure – Chronologie des événements",
+    short: "Identifie et classe chronologiquement les étapes d'une procédure à partir d'un texte juridique.",
+    profiles: ["juriste"],
+    columns: ["Date", "Événement", "Juridiction", "Parties", "Résumé", "Source"],
+    boilerplate: `TÂCHE\nÀ partir du texte juridique fourni (XXX), identifie et classe chronologiquement les événements clés de la procédure.\n\nPOUR CHAQUE ÉTAPE, FOURNIR\n- Date précise ou approximative (si mentionnée)\n- Événement juridique (ex.: dépôt de la requête, jugement de première instance, appel, décision de la Cour de cassation, etc.)\n- Juridiction concernée\n- Parties impliquées (si identifiable)\n- Résumé court de la décision ou du contexte\n- Source: lien de chaque décision citée\n\nFORMAT DE SORTIE\nTableau Markdown trié du plus ancien au plus récent.`,
+  },
+  {
+    id: "article_L320_1",
+    label: "Article L.320-1 CSI – Sanctions & revirements",
+    short: "Analyse autour de l'article L.320-1 du code de la sécurité intérieure (sanctions, sacrifice financier, revirements).",
+    profiles: ["juriste"],
+    columns: [
+      "Aspect juridique",
+      "Description",
+      "Fondement juridique",
+      "Jurisprudence/Doctrine confirmant",
+      "Revirement de jurisprudence",
+    ],
+    boilerplate: `TÂCHE\nDans le cadre de l'article L 320-1 du code de la sécurité intérieure:\n- Lister les sanctions pénales, administratives ou civiles en cas de non-respect.\n- Lister la notion de "sacrifice financier" exigé.\n- Identifier tous les revirements de jurisprudence.\n\nFORMAT DE SORTIE\nTableau Markdown avec les colonnes définies.`,
+  },
+  {
+    id: "clause_risk",
+    label: "Clause contractuelle – Évaluation des risques",
+    short: "Évaluer une clause (conformité, jurisprudence, risque de nullité/inopposabilité) et proposer des arguments de négociation.",
+    profiles: ["juriste"],
+    columns: [
+      "Évaluation du risque (Note)",
+      "Arguments de négociation",
+      "Jurisprudence/Doctrine confirmant",
+      "Sélection JurisData (Oui/Non)",
+      "Dernier article de doctrine",
+    ],
+    boilerplate: `CONTEXTE\nTu es un juriste spécialisé en droit des affaires. Ton objectif est d'analyser des clauses contractuelles.\nMÉTHODE\n- Vérifie la conformité au droit positif en vigueur.\n- Recherche la jurisprudence pertinente (validant, limitant ou annulant ce type de clause).\n- Indique si la clause présente un risque de nullité ou d'inopposabilité.\nGRILLE D'ÉVALUATION\n- Note 9: clause refusée (trop de manquements).\n- Note 5: clause à modifier.\n- Note 3: clause acceptable.\n- Note 0: points d'alerte/clauses interdites.\nFORMAT DE SORTIE\nTableau Markdown avec les colonnes définies. À la fin, ajoute "Clause analysée:" suivi du texte fourni.`,
+  },
+];
+
+// --- Bibliothèque préchargée (sécurisée backticks)
+const IMPORTED_LIBRARY = [
+  {
+    id: "chronologie-procedure",
+    label: "Chronologie procédure",
+    short: `Identifier et classer chronologiquement les événements clés d'une procédure à partir d'un texte.`,
+    boilerplate: `À partir du texte juridique suivant (XXX), identifie et classe chronologiquement les événements clés de la procédure. Pour chaque étape, indique : la date précise ou approximative (si mentionnée), l’événement juridique (ex. dépôt de la requête, jugement de première instance, appel, décision de la Cour de cassation, etc.), la juridiction concernée, les parties impliquées (si identifiable), un résumé court de la décision ou du contexte, et la source (lien) de chaque décision citée. Présente le résultat sous forme de tableau structuré, du plus ancien au plus récent.`,
+    sheet: "Juridique",
+    row_index: 1,
+  },
+  {
+    id: "article-l3201-csi",
+    label: "Article L.320-1 CSI – Sanctions & revirements",
+    short: `Lister sanctions, notion de sacrifice financier et revirements de jurisprudence pour l'article L.320-1 CSI.`,
+    boilerplate: `Dans le cadre de l'article L 320-1 du code de la sécurité intérieure : (1) liste les sanctions pénales, administratives ou civiles en cas de non respect ; (2) liste la notion de sacrifice financier exigé ; (3) identifie tous les revirements de jurisprudence. Format de sortie attendu : tableau avec colonnes : Aspect juridique | Description | Fondement juridique | Jurisprudence ou doctrine confirmant | Revirement de jurisprudence.`,
+    sheet: "Juridique",
+    row_index: 2,
+  },
+  {
+    id: "grille-analyse-clause",
+    label: "Clause contractuelle – Évaluation des risques",
+    short: `Évaluer une clause, rechercher la jurisprudence et attribuer une note de risque (3/5/9).",
+    boilerplate: `Contexte : Tu es un juriste spécialisé en droit des affaires. Ton objectif est d’analyser des clauses contractuelles. Analyse la clause suivante et évalue les risques selon la grille : (a) vérifie sa conformité au droit positif ; (b) recherche la jurisprudence pertinente (validant, limitant ou annulant) ; (c) indique si cette clause présente un risque de nullité ou d’inopposabilité. Grille d’évaluation : Note 9 = clause refusée (trop de manquements) ; Note 5 = clause à modifier ; Note 3 = clause acceptable (aucun manquement significatif). Points d’alerte notés 0 (clauses interdites/conditions à escalader). Format de sortie : tableau avec colonnes : Évaluation du risque (Note) | Arguments de négociation | Jurisprudence/Doctrine confirmant | Sélection JurisData (Oui/Non) | Dernier article de doctrine. En fin de réponse, ajouter « Clause analysée : » puis la clause.`,
+    sheet: "Juridique",
+    row_index: 0,
+  },
+];
+
+// --- Normalisation des prompts importés
+function normalizeLibrary(rawList) {
+  const mapSheetToProfiles = (sheet) => {
+    const s = (sheet || "").toLowerCase();
+    if (s.includes("rh")) return ["rh", "juriste"];
+    if (s.includes("compta") || s.includes("fiscal") || s.includes("finance")) return ["expert_comptable", "juriste"];
+    return ["juriste"]; // défaut
+  };
+
+  const detectColumns = (boiler) => {
+    const b = (boiler || "").toLowerCase();
+    if (b.includes("chronolog") || b.includes("du plus ancien au plus récent")) {
+      return ["Date", "Événement", "Juridiction", "Parties", "Résumé", "Source"];
+    }
+    if (b.includes("l 320-1") || b.includes("sanctions") || b.includes("revirement")) {
+      return ["Aspect juridique", "Description", "Fondement juridique", "Jurisprudence/Doctrine confirmant", "Revirement de jurisprudence"];
+    }
+    if (b.includes("clause") && (b.includes("nullité") || b.includes("inopposabilité") || b.includes("négociation"))) {
+      return ["Évaluation du risque (Note)", "Arguments de négociation", "Jurisprudence/Doctrine confirmant", "Sélection JurisData (Oui/Non)", "Dernier article de doctrine"];
+    }
+    return ["Aspect", "Description", "Fondement", "Source/Preuve", "Commentaires"]; // générique
+  };
+
+  return (rawList || []).map((x, i) => ({
+    id: String(x.id || `custom_${i}`),
+    label: String(x.label || x.title || `Prompt importé #${i + 1}`),
+    short: String(x.short || ""),
+    boilerplate: String(x.boilerplate || x.prompt || ""),
+    profiles: mapSheetToProfiles(x.sheet),
+    columns: detectColumns(x.boilerplate || x.prompt || ""),
+  }));
+}
+
+// --- Score heuristique
+function scorePrompt(parts) {
+  let score = 0;
+  const tips = [];
+  const len = (s) => (s ? s.trim().length : 0);
+
+  if (len(parts.goal) > 10) score += 20; else tips.push("Précisez l'objectif clairement.");
+  if (len(parts.context) > 40) score += 20; else tips.push("Ajoutez du contexte.");
+  if (parts.analysisId) score += 20; else tips.push("Sélectionnez un type d'analyse.");
+  if (parts.outputFormat) score += 15; else tips.push("Choisissez un format de sortie.");
+  if (parts.constraints.length >= 2) score += 15; else tips.push("Ajoutez des contraintes.");
+  if (parts.examples && parts.examples.trim()) score += 10; else tips.push("Ajoutez un exemple.");
+
+  score = Math.min(100, score);
+  return { score, tips };
+}
+
+// --- État du builder
+function useBuilderState() {
+  const [profile, setProfile] = useState("juriste");
+  const [analysisId, setAnalysisId] = useState("procedure_timeline");
+  const [goal, setGoal] = useState("");
+  const [context, setContext] = useState("");
+  const [audience, setAudience] = useState("Direction");
+  const [tone, setTone] = useState("formal");
+  const [outputFormat, setOutputFormat] = useState("Tableau (Markdown)");
+  const [constraints, setConstraints] = useState([
+    "Citer les sources publiques si disponibles",
+    "Éviter toute interprétation non fondée",
+  ]);
+  const [examples, setExamples] = useState("");
+  const [language, setLanguage] = useState("Français");
+
+  return [
+    {
+      profile,
+      analysisId,
+      goal,
+      context,
+      audience,
+      tone,
+      outputFormat,
+      constraints,
+      examples,
+      language,
+    },
+    {
+      setProfile,
+      setAnalysisId,
+      setGoal,
+      setContext,
+      setAudience,
+      setTone,
+      setOutputFormat,
+      setConstraints,
+      setExamples,
+      setLanguage,
+    },
+  ];
+}
+
+// --- Construction du prompt final
+function buildPromptWithLookup(state, list) {
+  const profileLabel = PROFILES.find((p) => p.id === state.profile)?.label;
+  const analysis = list.find((a) => a.id === state.analysisId) || list[0];
+
+  const header = `QUI ÊTES-VOUS ?\n${profileLabel}\n\nTYPE D'ANALYSE\n${analysis?.label}`;
+
+  const columns = analysis && analysis.columns && analysis.columns.length
+    ? `\n\nFORMAT DE TABLEAU (colonnes)\n- ${analysis.columns.join("\n- ")}`
+    : "";
+
+  const common = `\n\nOBJECTIF\n${state.goal}\n\nCONTEXTE\n${state.context}\n\nPUBLIC VISÉ\n${state.audience}\n\nTON\n${TONES.find((t) => t.id === state.tone)?.label}\n\nFORMAT DE SORTIE\n${state.outputFormat}${columns}\n\nCONTRAINTES\n- ${state.constraints.join("\n- ")}\n\nEXEMPLES\n${state.examples}\n\nLANGUE\n${state.language}`;
+
+  const boiler = analysis && analysis.boilerplate ? `\n\nDIRECTIVES SPÉCIFIQUES\n${analysis.boilerplate}` : "";
+
+  return `${header}${common}${boiler}\n\nNE RÉPONDS PAS À MA PLACE. Pose des questions si des informations manquent avant d'exécuter.`;
+}
+
+// --- Composants UI simples (sans librairies externes)
+function Row({ label, children }) {
+  return (
+    <div style={{ marginBottom: 12 }}>
+      {label ? <div style={{ fontSize: 12, fontWeight: 600, marginBottom: 6 }}>{label}</div> : null}
+      {children}
+    </div>
+  );
+}
+
+function CardBox({ title, children }) {
+  return (
+    <div style={{ border: "1px solid #e5e7eb", borderRadius: 12, padding: 16 }}>
+      {title ? <div style={{ fontWeight: 700, marginBottom: 8 }}>{title}</div> : null}
+      {children}
+    </div>
+  );
+}
+
+export default function PromptCoach() {
+  const [state, actions] = useBuilderState();
+  const [copied, setCopied] = useState(false);
+  const [seed, setSeed] = useState(1);
+  const [libraryJSON, setLibraryJSON] = useState("");
+  const [customAnalyses, setCustomAnalyses] = useState([]);
+
+  const ALL_ANALYSES = useMemo(() => {
+    const imported = normalizeLibrary(IMPORTED_LIBRARY);
+    const map = new Map();
+    [...ANALYSES, ...imported, ...customAnalyses].forEach((a) => {
+      if (a && a.id) map.set(a.id, a);
+    });
+    return Array.from(map.values());
+  }, [customAnalyses]);
+
+  const prompt = useMemo(() => buildPromptWithLookup(state, ALL_ANALYSES), [state, seed, ALL_ANALYSES]);
+  const { score, tips } = useMemo(() => scorePrompt(state), [state]);
+
+  useEffect(() => {
+    setCustomAnalyses(normalizeLibrary(IMPORTED_LIBRARY));
+  }, []);
+
+  const onCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(prompt);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1200);
+    } catch (e) {
+      console.error(e);
+    }
+  };
+
+  const addConstraint = () => actions.setConstraints([...state.constraints, ""]);
+  const updateConstraint = (i, v) => {
+    const next = [...state.constraints];
+    next[i] = v;
+    actions.setConstraints(next);
+  };
+  const removeConstraint = (i) => actions.setConstraints(state.constraints.filter((_, idx) => idx !== i));
+
+  const selectedAnalysis = ALL_ANALYSES.find((a) => a.id === state.analysisId);
+  const filteredAnalyses = useMemo(() => {
+    return ALL_ANALYSES.filter((a) => !a?.profiles || a.profiles.includes(state.profile));
+  }, [ALL_ANALYSES, state.profile]);
+
+  const handleImport = () => {
+    try {
+      const parsed = JSON.parse(libraryJSON);
+      const normalized = Array.isArray(parsed) ? parsed : (parsed.items || []);
+      const cleaned = normalized
+        .map((x, i) => ({
+          id: String(x.id || `custom_${i}`),
+          label: String(x.label || x.title || `Prompt importé #${i + 1}`),
+          short: String(x.short || ""),
+          boilerplate: String(x.boilerplate || x.prompt || ""),
+        }))
+        .filter((x) => x.boilerplate && x.label);
+      setCustomAnalyses(cleaned);
+    } catch (err) {
+      alert("JSON invalide : " + (err?.message || String(err)));
+    }
+  };
+
+  return (
+    <div style={{ maxWidth: 1080, margin: "0 auto", padding: 16 }}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 16 }}>
+        <div>
+          <div style={{ fontSize: 22, fontWeight: 800 }}>PromptCoach</div>
+          <div style={{ color: "#6b7280" }}>Assistant de création de prompts juridiques guidés. {ALL_ANALYSES.length} modèles disponibles.</div>
+        </div>
+        <div style={{ display: "flex", gap: 8 }}>
+          <div style={{ border: "1px solid #e5e7eb", padding: "4px 8px", borderRadius: 8 }}>Score: {score}/100</div>
+          <button onClick={() => setSeed((s) => s + 1)} style={{ padding: "6px 10px", borderRadius: 8, border: "1px solid #e5e7eb", background: "#f9fafb" }}>Régénérer</button>
+          <button onClick={onCopy} style={{ padding: "6px 10px", borderRadius: 8, border: "1px solid #111827", background: "#111827", color: "white" }}>{copied ? "Copié ✓" : "Copier"}</button>
+        </div>
+      </div>
+
+      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 16 }}>
+        <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+          <CardBox title="Qui êtes-vous ?">
+            <Row>
+              <select value={state.profile} onChange={(e) => actions.setProfile(e.target.value)}>
+                {PROFILES.map((p) => (
+                  <option key={p.id} value={p.id}>{p.label}</option>
+                ))}
+              </select>
+            </Row>
+          </CardBox>
+
+          <CardBox title="Type d'analyse">
+            <Row label={selectedAnalysis?.short}>
+              <select value={state.analysisId} onChange={(e) => actions.setAnalysisId(e.target.value)}>
+                {filteredAnalyses.map((a) => (
+                  <option key={a.id} value={a.id}>{a.label}</option>
+                ))}
+              </select>
+            </Row>
+          </CardBox>
+
+          <CardBox title="Objectif">
+            <Row>
+              <input value={state.goal} onChange={(e) => actions.setGoal(e.target.value)} placeholder="Ex.: Chronologie à partir d'un arrêt…" style={{ width: "100%" }} />
+            </Row>
+          </CardBox>
+
+          <CardBox title="Contexte & destinataires">
+            <Row label="Contexte">
+              <textarea rows={6} value={state.context} onChange={(e) => actions.setContext(e.target.value)} placeholder="Collez ici le texte juridique / clause / éléments factuels…" style={{ width: "100%" }} />
+            </Row>
+            <Row label="Public visé">
+              <input value={state.audience} onChange={(e) => actions.setAudience(e.target.value)} placeholder="Direction, client, RH…" style={{ width: "100%" }} />
+            </Row>
+            <Row label="Ton">
+              <select value={state.tone} onChange={(e) => actions.setTone(e.target.value)}>
+                {TONES.map((t) => (
+                  <option key={t.id} value={t.id}>{t.label}</option>
+                ))}
+              </select>
+            </Row>
+            <Row label="Format de sortie">
+              <select value={state.outputFormat} onChange={(e) => actions.setOutputFormat(e.target.value)}>
+                {OUTPUTS.map((o) => (
+                  <option key={o} value={o}>{o}</option>
+                ))}
+              </select>
+            </Row>
+          </CardBox>
+
+          <CardBox title="Contraintes & exemples">
+            {state.constraints.map((c, i) => (
+              <Row key={i}>
+                <div style={{ display: "flex", gap: 8 }}>
+                  <input value={c} onChange={(e) => updateConstraint(i, e.target.value)} placeholder={`Contrainte #${i + 1}`} style={{ flex: 1 }} />
+                  <button onClick={() => removeConstraint(i)} style={{ padding: "6px 10px", borderRadius: 8, border: "1px solid #e5e7eb" }}>Supprimer</button>
+                </div>
+              </Row>
+            ))}
+            <button onClick={addConstraint} style={{ padding: "6px 10px", borderRadius: 8, border: "1px solid #e5e7eb" }}>+ Ajouter une contrainte</button>
+            <Row label="Exemples (few‑shot)">
+              <textarea rows={5} value={state.examples} onChange={(e) => actions.setExamples(e.target.value)} placeholder={`Exemple d'entrée → sortie attendue.\nEntrée: ...\nSortie: ...`} style={{ width: "100%" }} />
+            </Row>
+          </CardBox>
+        </div>
+
+        <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
+          <CardBox title="Qualité du prompt">
+            <div style={{ fontSize: 28, fontWeight: 800 }}>{score}</div>
+            <div style={{ color: "#6b7280", fontSize: 12 }}>/100 – heuristique locale</div>
+            {tips.length > 0 ? (
+              <ul style={{ marginTop: 8, paddingLeft: 16 }}>
+                {tips.map((t, i) => (
+                  <li key={i} style={{ fontSize: 14 }}>{t}</li>
+                ))}
+              </ul>
+            ) : null}
+          </CardBox>
+
+          <CardBox title="Importer une bibliothèque (JSON)">
+            <Row>
+              <textarea rows={6} value={libraryJSON} onChange={(e) => setLibraryJSON(e.target.value)} placeholder="Collez ici le JSON (liste d'objets avec id, label, short, boilerplate)" style={{ width: "100%" }} />
+            </Row>
+            <div style={{ display: "flex", gap: 8 }}>
+              <button onClick={handleImport} style={{ padding: "6px 10px", borderRadius: 8, border: "1px solid #e5e7eb", background: "#f9fafb" }}>Importer</button>
+              <button onClick={() => { setLibraryJSON(""); setCustomAnalyses([]); }} style={{ padding: "6px 10px", borderRadius: 8, border: "1px solid #e5e7eb" }}>Réinitialiser</button>
+            </div>
+          </CardBox>
+
+          <CardBox title="Prompt généré">
+            <Row>
+              <textarea rows={18} value={prompt} readOnly style={{ width: "100%" }} />
+            </Row>
+            <div style={{ display: "flex", gap: 8 }}>
+              <button onClick={onCopy} style={{ flex: 1, padding: "6px 10px", borderRadius: 8, border: "1px solid #111827", background: "#111827", color: "white" }}>Copier</button>
+              <button onClick={() => navigator.clipboard.writeText(prompt + "\n\n---\nExécute maintenant.")} style={{ flex: 1, padding: "6px 10px", borderRadius: 8, border: "1px solid #e5e7eb" }}>Copier + exécuter</button>
+            </div>
+          </CardBox>
+        </div>
+      </div>
+
+      <div style={{ marginTop: 16, border: "1px solid #e5e7eb", borderRadius: 12, padding: 16, color: "#6b7280", fontSize: 14 }}>
+        Astuce : sélectionnez d'abord le type d'analyse (procédure, article, clause), puis précisez l'objectif et collez le texte ou la clause. Le prompt généré ajoutera automatiquement les colonnes et consignes adaptées.
+      </div>
+    </div>
+  );
+}
